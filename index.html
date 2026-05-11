@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ザリガニの日 フラッピー・ザリガニ</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #8ed7ff;
+      user-select: none;
+    }
+    .wrap {
+      height: 100%;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(circle at 25% 15%, rgba(255,255,255,.7), transparent 13%),
+        linear-gradient(#86d8ff 0%, #b9f2ff 55%, #5ebc6c 56%, #3f9b54 100%);
+    }
+    canvas {
+      width: min(94vw, 460px);
+      height: min(94vh, 720px);
+      max-height: 720px;
+      border-radius: 24px;
+      box-shadow: 0 18px 50px rgba(0, 54, 95, .28);
+      border: 5px solid rgba(255,255,255,.75);
+      background: #8ed7ff;
+      cursor: pointer;
+    }
+    .hint {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      color: rgba(0, 45, 66, .75);
+      font-weight: 700;
+      font-size: 13px;
+      text-align: center;
+      text-shadow: 0 1px 0 rgba(255,255,255,.6);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game" width="460" height="720" aria-label="フラッピー・ザリガニ ゲーム画面"></canvas>
+  </div>
+  <div class="hint">クリック / タップ / Space でジャンプ</div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const groundH = 92;
+
+    let state, frames, score, best, pipes, bubbles, splashes;
+    best = Number(localStorage.getItem("flappyZariganiBest") || 0);
+
+    const crab = {
+      x: 120,
+      y: 310,
+      r: 22,
+      vy: 0,
+      rot: 0
+    };
+
+    function reset() {
+      state = "ready";
+      frames = 0;
+      score = 0;
+      pipes = [];
+      bubbles = [];
+      splashes = [];
+      crab.y = 310;
+      crab.vy = 0;
+      crab.rot = 0;
+      for (let i = 0; i < 22; i++) {
+        bubbles.push({
+          x: Math.random() * W,
+          y: Math.random() * H,
+          r: 2 + Math.random() * 5,
+          s: .3 + Math.random() * .8,
+          a: .25 + Math.random() * .35
+        });
+      }
+    }
+
+    function flap() {
+      if (state === "gameover") {
+        reset();
+        state = "playing";
+      } else if (state === "ready") {
+        state = "playing";
+      }
+      crab.vy = -8.7;
+      crab.rot = -0.28;
+      splashes.push({ x: crab.x - 18, y: crab.y + 14, life: 18 });
+    }
+
+    addEventListener("keydown", e => {
+      if (e.code === "Space" || e.code === "ArrowUp") {
+        e.preventDefault();
+        flap();
+      }
+    });
+    canvas.addEventListener("pointerdown", flap);
+
+    function addPipe() {
+      const gap = Math.max(146, 186 - Math.min(score * 2, 38));
+      const top = 84 + Math.random() * (H - groundH - gap - 190);
+      pipes.push({
+        x: W + 40,
+        top,
+        gap,
+        w: 72,
+        passed: false
+      });
+    }
+
+    function update() {
+      frames++;
+
+      bubbles.forEach(b => {
+        b.y -= b.s;
+        b.x += Math.sin((frames + b.y) * .012) * .25;
+        if (b.y < -10) {
+          b.y = H + 10;
+          b.x = Math.random() * W;
+        }
+      });
+
+      splashes.forEach(s => s.life--);
+      splashes = splashes.filter(s => s.life > 0);
+
+      if (state !== "playing") {
+        crab.y += Math.sin(frames * .08) * .55;
+        return;
+      }
+
+      crab.vy += .47;
+      crab.y += crab.vy;
+      crab.rot = Math.min(.8, crab.rot + .035);
+
+      if (frames % 92 === 0) addPipe();
+
+      pipes.forEach(p => {
+        p.x -= 3.05;
+        if (!p.passed && p.x + p.w < crab.x) {
+          p.passed = true;
+          score++;
+          best = Math.max(best, score);
+          localStorage.setItem("flappyZariganiBest", String(best));
+        }
+      });
+      pipes = pipes.filter(p => p.x + p.w > -20);
+
+      const hitGround = crab.y + crab.r > H - groundH + 6;
+      const hitSky = crab.y - crab.r < 0;
+      if (hitGround || hitSky) gameOver();
+
+      for (const p of pipes) {
+        const inX = crab.x + crab.r * .78 > p.x && crab.x - crab.r * .78 < p.x + p.w;
+        const inTop = crab.y - crab.r * .75 < p.top;
+        const inBottom = crab.y + crab.r * .75 > p.top + p.gap;
+        if (inX && (inTop || inBottom)) gameOver();
+      }
+    }
+
+    function gameOver() {
+      if (state !== "gameover") {
+        state = "gameover";
+        splashes.push({ x: crab.x, y: crab.y, life: 34 });
+      }
+    }
+
+    function roundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function drawBackground() {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, "#79d9ff");
+      g.addColorStop(.55, "#bff6ff");
+      g.addColorStop(1, "#83d58b");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "rgba(255,255,255,.72)";
+      [[70,78,34],[108,68,43],[154,82,31],[326,112,38],[366,102,48],[406,116,32]].forEach(([x,y,r]) => {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      });
+
+      bubbles.forEach(b => {
+        ctx.globalAlpha = b.a;
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 1;
+      });
+    }
+
+    function drawPipe(p) {
+      const grad = ctx.createLinearGradient(p.x, 0, p.x + p.w, 0);
+      grad.addColorStop(0, "#2d9b4d");
+      grad.addColorStop(.5, "#71d068");
+      grad.addColorStop(1, "#257f3e");
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = "rgba(0, 74, 36, .35)";
+      ctx.lineWidth = 4;
+
+      roundRect(p.x, -20, p.w, p.top + 20, 14);
+      ctx.fill(); ctx.stroke();
+      roundRect(p.x - 8, p.top - 24, p.w + 16, 26, 10);
+      ctx.fill(); ctx.stroke();
+
+      const bottomY = p.top + p.gap;
+      roundRect(p.x, bottomY, p.w, H - groundH - bottomY + 18, 14);
+      ctx.fill(); ctx.stroke();
+      roundRect(p.x - 8, bottomY, p.w + 16, 26, 10);
+      ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = "rgba(255,255,255,.18)";
+      ctx.fillRect(p.x + 13, 0, 9, p.top - 30);
+      ctx.fillRect(p.x + 13, bottomY + 34, 9, H - groundH - bottomY - 30);
+    }
+
+    function drawGround() {
+      ctx.fillStyle = "#6ec05f";
+      ctx.fillRect(0, H - groundH, W, groundH);
+      ctx.fillStyle = "#e0b46d";
+      ctx.fillRect(0, H - groundH + 28, W, groundH);
+
+      ctx.fillStyle = "rgba(77, 72, 35, .22)";
+      for (let i = 0; i < W; i += 24) {
+        ctx.beginPath();
+        ctx.ellipse(i + (frames * -1.2 % 24), H - 31, 10, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = "rgba(255,255,255,.35)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, H - groundH + 15);
+      for (let x = 0; x <= W; x += 20) {
+        ctx.lineTo(x, H - groundH + 15 + Math.sin((x + frames * 2) * .05) * 5);
+      }
+      ctx.stroke();
+    }
+
+    function drawZarigani() {
+      ctx.save();
+      ctx.translate(crab.x, crab.y);
+      ctx.rotate(crab.rot);
+
+      // shadow
+      ctx.fillStyle = "rgba(80, 20, 10, .20)";
+      ctx.beginPath();
+      ctx.ellipse(0, 26, 34, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // tail
+      ctx.fillStyle = "#b83a2f";
+      ctx.strokeStyle = "#7c1d18";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-27, 3);
+      ctx.quadraticCurveTo(-54, -15, -58, 7);
+      ctx.quadraticCurveTo(-48, 23, -25, 15);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+
+      // tail stripes
+      ctx.strokeStyle = "rgba(255, 205, 163, .5)";
+      ctx.lineWidth = 2;
+      for (let i = -45; i <= -30; i += 7) {
+        ctx.beginPath();
+        ctx.moveTo(i, -4);
+        ctx.lineTo(i + 6, 15);
+        ctx.stroke();
+      }
+
+      // body
+      const bodyGrad = ctx.createRadialGradient(-4, -8, 4, 0, 0, 32);
+      bodyGrad.addColorStop(0, "#ff8d62");
+      bodyGrad.addColorStop(.72, "#d94432");
+      bodyGrad.addColorStop(1, "#a92724");
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 30, 24, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.strokeStyle = "#7c1d18"; ctx.stroke();
+
+      // legs
+      ctx.strokeStyle = "#8c211d";
+      ctx.lineWidth = 4;
+      for (let i = -12; i <= 14; i += 13) {
+        ctx.beginPath(); ctx.moveTo(i, 19); ctx.lineTo(i - 12, 31); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(i + 2, 19); ctx.lineTo(i + 15, 30); ctx.stroke();
+      }
+
+      // antennae
+      ctx.strokeStyle = "#7c1d18";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(18, -13); ctx.quadraticCurveTo(45, -38, 67, -26); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(18, -7); ctx.quadraticCurveTo(49, -21, 65, -5); ctx.stroke();
+
+      // claws
+      drawClaw(25, -12, -.55);
+      drawClaw(25, 12, .55);
+
+      // eyes
+      ctx.fillStyle = "white";
+      ctx.beginPath(); ctx.arc(13, -9, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(15, 8, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#17242d";
+      ctx.beginPath(); ctx.arc(16, -8, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(18, 8, 3.2, 0, Math.PI * 2); ctx.fill();
+
+      // happy mouth
+      ctx.strokeStyle = "#641713";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(18, 2, 8, .2, 1.25);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function drawClaw(x, y, angle) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.strokeStyle = "#7c1d18";
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(18, 0); ctx.stroke();
+      ctx.fillStyle = "#df4b36";
+      ctx.strokeStyle = "#7c1d18";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(15, 0);
+      ctx.quadraticCurveTo(33, -16, 45, -4);
+      ctx.quadraticCurveTo(31, -2, 21, 4);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(15, 2);
+      ctx.quadraticCurveTo(35, 19, 45, 4);
+      ctx.quadraticCurveTo(31, 4, 21, -2);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawSplashes() {
+      splashes.forEach(s => {
+        const t = s.life / 34;
+        ctx.globalAlpha = Math.max(0, t);
+        ctx.strokeStyle = "rgba(255,255,255,.8)";
+        ctx.lineWidth = 3;
+        for (let i = 0; i < 8; i++) {
+          const a = i / 8 * Math.PI * 2;
+          const d = (1 - t) * 38;
+          ctx.beginPath();
+          ctx.moveTo(s.x + Math.cos(a) * d * .5, s.y + Math.sin(a) * d * .5);
+          ctx.lineTo(s.x + Math.cos(a) * d, s.y + Math.sin(a) * d);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      });
+    }
+
+    function drawScore() {
+      ctx.textAlign = "center";
+      ctx.lineJoin = "round";
+      ctx.font = "900 54px system-ui, sans-serif";
+      ctx.strokeStyle = "rgba(0, 45, 66, .45)";
+      ctx.lineWidth = 8;
+      ctx.strokeText(score, W / 2, 86);
+      ctx.fillStyle = "white";
+      ctx.fillText(score, W / 2, 86);
+
+      ctx.font = "800 17px system-ui, sans-serif";
+      ctx.fillStyle = "rgba(0, 44, 65, .72)";
+      ctx.fillText("BEST " + best, W / 2, 116);
+    }
+
+    function drawPanel(title, subtitle, y) {
+      ctx.fillStyle = "rgba(255,255,255,.88)";
+      roundRect(46, y, W - 92, 190, 26);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(0, 67, 94, .18)";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#0c5874";
+      ctx.font = "900 29px system-ui, sans-serif";
+      ctx.fillText(title, W / 2, y + 55);
+      ctx.fillStyle = "#246a7d";
+      ctx.font = "700 17px system-ui, sans-serif";
+      wrapText(subtitle, W / 2, y + 92, W - 128, 25);
+
+      ctx.fillStyle = "#e54836";
+      roundRect(W / 2 - 86, y + 132, 172, 43, 20);
+      ctx.fill();
+      ctx.fillStyle = "white";
+      ctx.font = "900 17px system-ui, sans-serif";
+      ctx.fillText("はじめる", W / 2, y + 160);
+    }
+
+    function wrapText(text, x, y, maxWidth, lineHeight) {
+      const chars = text.split("");
+      let line = "";
+      for (let i = 0; i < chars.length; i++) {
+        const test = line + chars[i];
+        if (ctx.measureText(test).width > maxWidth && line) {
+          ctx.fillText(line, x, y);
+          line = chars[i];
+          y += lineHeight;
+        } else {
+          line = test;
+        }
+      }
+      ctx.fillText(line, x, y);
+    }
+
+    function render() {
+      drawBackground();
+      pipes.forEach(drawPipe);
+      drawGround();
+      drawSplashes();
+      drawZarigani();
+      drawScore();
+
+      if (state === "ready") {
+        drawPanel("ザリガニの日！", "タップしてザリガニをぴょん。水草パイプをよけよう。", 250);
+      }
+      if (state === "gameover") {
+        drawPanel("ゲームオーバー", `SCORE ${score} / BEST ${best}　もう一回タップ！`, 250);
+      }
+    }
+
+    function loop() {
+      update();
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    reset();
+    loop();
+  </script>
+</body>
+</html>
